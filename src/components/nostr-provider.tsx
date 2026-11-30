@@ -830,12 +830,13 @@ export function NostrProvider({ children }: { children: ReactNode }) {
     stopKeyServerRef.current = null;
     const pubkey = account?.pubkey;
     const signer = signerRef.current;
-    // The key server answers paid readers; without the creator's own profile
-    // Lightning address there is no self-custodial receive address to offer.
-    if (!pubkey || !signer || typeof signer.nip44Encrypt !== "function" || !profileAddress) {
+    // Runs even without a profile Lightning address: invoices can't be
+    // verified over LUD-21 then, but receipt-based requests (and dev
+    // unlocks, which carry no invoice at all) still get served.
+    if (!pubkey || !signer || typeof signer.nip44Encrypt !== "function") {
       return;
     }
-    stopKeyServerRef.current = startCreatorKeyServer(signer, pubkey, profileAddress);
+    stopKeyServerRef.current = startCreatorKeyServer(signer, pubkey, profileAddress ?? "");
     return () => {
       stopKeyServerRef.current?.();
       stopKeyServerRef.current = null;

@@ -794,8 +794,10 @@ async function authorizeRequest(input: {
   const { request } = input;
 
   // A settled invoice attached to the request itself proves payment for this
-  // post when it covers the cheapest legitimate route to it.
-  if (request.invoice) {
+  // post when it covers the cheapest legitimate route to it. Without the
+  // creator's own Lightning address there is no LUD-21 endpoint to check
+  // against, so fall through to the receipt routes below instead of denying.
+  if (request.invoice && input.address) {
     const settled = await isInvoiceSettled(input.address, request.invoice);
     if (!settled) return false;
     const expected = await expectedPriceFor({ creator: input.creator, postId: request.postId });
