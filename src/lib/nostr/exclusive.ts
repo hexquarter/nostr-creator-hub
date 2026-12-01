@@ -353,11 +353,13 @@ export async function deliverNewPostKeys(input: {
 export async function restoreOwnKeys(signer: AppSigner, pubkey: string): Promise<number> {
   let events: NostrEvent[] = [];
   try {
+    // No "#t" filter: relays only have to index `p` for every kind, and a
+    // relay that skips `t` on kind 30078 would make the creator's own keys
+    // unfindable. The d-tag prefix is checked below instead.
     events = await queryEvents(
       {
         kinds: [BADGE_ANNOUNCE_KIND],
         authors: [pubkey],
-        "#t": [KEY_TAG],
         "#p": [pubkey],
         limit: 500,
       },
@@ -368,7 +370,10 @@ export async function restoreOwnKeys(signer: AppSigner, pubkey: string): Promise
   }
   let restored = 0;
   for (const event of events) {
-    if (getCachedKey(tagValue(event, "d")?.split(":")?.[2] ?? "")) continue;
+    const d = tagValue(event, "d") ?? "";
+    if (!d.startsWith("crays:key:")) continue;
+    const postId = d.split(":")[2] ?? "";
+    if (!postId || getCachedKey(postId)) continue;
     const payload = await decryptAppData(signer, event.pubkey, event.content);
     if (!payload) continue;
     saveCachedKey(payload.post, payload.key);
@@ -469,6 +474,9 @@ export async function ensurePostKey(input: {
   if (input.isAuthor) return null;
 
   try {
+    console.info(
+      `[keys] no key cached or delivered for ${input.postId.slice(0, 8)}… — asking the creator's key server`,
+    );
     await publishKeyRequest({
       signer: input.signer,
       creator: input.creator,
@@ -799,7 +807,10 @@ async function authorizeRequest(input: {
   // against, so fall through to the receipt routes below instead of denying.
   if (request.invoice && input.address) {
     const settled = await isInvoiceSettled(input.address, request.invoice);
-    if (!settled) return false;
+    if (!settled) {
+      console.info("[key-server] attached invoice isn't verifiably settled — denying");
+      return false;
+    }
     const expected = await expectedPriceFor({ creator: input.creator, postId: request.postId });
     let paid = 0;
     try {
@@ -907,26 +918,44 @@ function markServed(id: string) {
   servedRequests.add(id);
 }
 
-async function serveKeyRequests(signer: AppSigner, creator: string, address: string) {
+function shortPubkey(pubkey: string) {
+  return `${pubkey.slice(0, 8)}…`;
+}
+
+/**
+ * Answer pending key requests addressed to `creator`. Returns true when a
+ * request had to be skipped because this device doesn't hold the post key —
+ * the caller can then retry pulling its own keys from relays.
+ */
+async function serveKeyRequests(
+  signer: AppSigner,
+  creator: string,
+  address: string,
+): Promise<boolean> {
+  let needsRestore = false;
   let events: NostrEvent[] = [];
   try {
+    // No "#t" filter: the `p` tag is the one every relay must index, so the
+    // request scan can't silently miss requests on relays that skip `t` for
+    // kind 30078. Requests are recognized by their d-tag prefix below.
     events = await queryEvents(
       {
         kinds: [BADGE_ANNOUNCE_KIND],
         "#p": [creator],
-        "#t": [KEYREQ_TAG],
         since: Math.floor(Date.now() / 1000) - 15 * 60,
         limit: 200,
       },
       { timeout: 6000, fresh: true },
     );
   } catch {
-    return;
+    return needsRestore;
   }
   // One request per requester/postId pair: keep the newest event only.
   const latest = new Map<string, NostrEvent>();
   for (const event of events) {
-    const postId = (tagValue(event, "d") ?? "").slice("crays:keyreq:".length);
+    const d = tagValue(event, "d") ?? "";
+    if (!d.startsWith("crays:keyreq:")) continue;
+    const postId = d.slice(requestDTag("").length);
     if (!postId) continue;
     const slot = `${event.pubkey}:${postId}`;
     const current = latest.get(slot);
@@ -935,10 +964,16 @@ async function serveKeyRequests(signer: AppSigner, creator: string, address: str
 
   for (const event of latest.values()) {
     if (servedRequests.has(event.id)) continue;
-    markServed(event.id);
-    const postId = (tagValue(event, "d") ?? "").slice("crays:keyreq:".length);
+    const postId = (tagValue(event, "d") ?? "").slice(requestDTag("").length);
     const key = getCachedKey(postId);
-    if (!key) continue; // key unknown (e.g. older device never restored it)
+    if (!key) {
+      // Key unknown on this device (e.g. never restored). Not marked served:
+      // the next tick retries once our own keys are back.
+      needsRestore = true;
+      console.info(`[key-server] request for ${postId} skipped — key not on this device yet`);
+      continue;
+    }
+    markServed(event.id);
     let invoice: string | undefined;
     try {
       const parsed = JSON.parse(event.content) as { pr?: unknown };
@@ -952,7 +987,12 @@ async function serveKeyRequests(signer: AppSigner, creator: string, address: str
         address,
         request: { event, requester: event.pubkey, postId, invoice },
       });
-      if (!allowed) continue;
+      if (!allowed) {
+        console.info(
+          `[key-server] request for ${postId} from ${shortPubkey(event.pubkey)} denied — no verifiable payment`,
+        );
+        continue;
+      }
       await publishEncryptedAppData({
         signer,
         dTag: deliveryDTag(postId, event.pubkey),
@@ -960,11 +1000,14 @@ async function serveKeyRequests(signer: AppSigner, creator: string, address: str
         tag: KEY_TAG,
         plaintext: JSON.stringify({ v: 1, post: postId, key }),
       });
-    } catch {
+      console.info(`[key-server] served key for ${postId} to ${shortPubkey(event.pubkey)}`);
+    } catch (error) {
       // Leave it to the next poll.
       servedRequests.delete(event.id);
+      console.warn("[key-server] serving failed, will retry:", error);
     }
   }
+  return needsRestore;
 }
 
 /**
@@ -1012,6 +1055,7 @@ export function startCreatorKeyServer(
   let stopped = false;
   let running = false;
   let initialized = false;
+  let lastRestoreAt = 0;
 
   const tick = async () => {
     if (stopped || running) return;
@@ -1022,10 +1066,26 @@ export function startCreatorKeyServer(
       // deposit anything the keybox is missing.
       if (!initialized) {
         initialized = true;
-        await restoreOwnKeys(signer, creator);
+        const restored = await restoreOwnKeys(signer, creator);
+        if (restored > 0) {
+          console.info(`[key-server] restored ${restored} post key(s) from relays`);
+        } else {
+          console.info("[key-server] no post keys found on relays yet");
+        }
+        lastRestoreAt = Date.now();
         void syncCreatorKeysToKeybox({ signer, creator, address }).catch(() => undefined);
       }
-      await serveKeyRequests(signer, creator, address);
+      const needsRestore = await serveKeyRequests(signer, creator, address);
+      // A request we hold no key for: this device may just have failed its
+      // first restore (cold relays, or the publish device is another one).
+      // Pull our own keys from relays again, rate-limited to every 2 minutes.
+      if (needsRestore && Date.now() - lastRestoreAt > 2 * 60 * 1000) {
+        lastRestoreAt = Date.now();
+        const restored = await restoreOwnKeys(signer, creator);
+        if (restored > 0) {
+          console.info(`[key-server] late restore: recovered ${restored} post key(s)`);
+        }
+      }
     } catch {
       // keep the server alive; the next tick retries
     } finally {

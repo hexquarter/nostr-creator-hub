@@ -73,6 +73,7 @@ import { setPurchaseOwner, syncCreatorPurchases } from "@/lib/nostr/badges";
 import {
   deliverNewPostKeys,
   ensurePostKey,
+  fetchPostKeyFromRelay,
   setKeyOwner,
   startCreatorKeyServer,
 } from "@/lib/nostr/exclusive";
@@ -174,6 +175,12 @@ type NostrContextValue = {
     postId: string;
     isAuthor?: boolean;
   }) => Promise<string | null>;
+  /**
+   * Lightweight delivery check for a card that is already waiting on the
+   * creator's key server: looks for a key delivery on relays without
+   * republishing the request.
+   */
+  peekPostKey: (input: { creator: string; postId: string }) => Promise<string | null>;
 };
 
 const NostrContext = createContext<NostrContextValue | null>(null);
@@ -822,6 +829,20 @@ export function NostrProvider({ children }: { children: ReactNode }) {
     [requireSigner],
   );
 
+  const peekPostKey = useCallback(
+    async (input: { creator: string; postId: string }) => {
+      const signer = requireSigner();
+      const myPubkey = await signer.getPublicKey();
+      return fetchPostKeyFromRelay({
+        signer,
+        creator: input.creator,
+        postId: input.postId,
+        myPubkey,
+      });
+    },
+    [requireSigner],
+  );
+
   // The signed-in creator's key server: answers key requests from readers who
   // paid, and restores this account's own keys on any device.
   const profileAddress = account?.profile.lud16 || account?.profile.lud06;
@@ -883,6 +904,7 @@ export function NostrProvider({ children }: { children: ReactNode }) {
       canDeliverKeys,
       sealNewPost,
       resolvePostKey,
+      peekPostKey,
     }),
     [
       account,
@@ -923,6 +945,7 @@ export function NostrProvider({ children }: { children: ReactNode }) {
       canDeliverKeys,
       sealNewPost,
       resolvePostKey,
+      peekPostKey,
     ],
   );
 

@@ -211,6 +211,43 @@ export function PostCard({ post, flat = false }: { post: Post; flat?: boolean })
     creator,
     nostr,
   ]);
+  // While the card is waiting on the creator's key server, keep checking
+  // quietly: the key may land on relays after the request window ended (a
+  // relay hiccup delayed the delivery, or the creator came online late).
+  // Every few minutes the request itself is refreshed so a key server that
+  // scans only recent requests still sees it.
+  useEffect(() => {
+    if (!encrypted || !creator || plaintext || keyState !== "waiting") return;
+    let cancelled = false;
+    let busy = false;
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      if (cancelled || busy || document.visibilityState !== "visible") return;
+      ticks += 1;
+      busy = true;
+      void (async () => {
+        try {
+          const key =
+            ticks % 5 === 1
+              ? await nostr.resolvePostKey({ creator, postId: post.id, isAuthor })
+              : await nostr.peekPostKey({ creator, postId: post.id });
+          if (cancelled || !key || !post.event) return;
+          const plain = await decryptContent(post.event.content, key);
+          if (cancelled) return;
+          setPlaintext(plain);
+          setKeyState("idle");
+        } catch {
+          // keep waiting
+        } finally {
+          busy = false;
+        }
+      })();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [encrypted, plaintext, keyState, post.id, post.event, isAuthor, creator, nostr]);
   const badgeSats = post.premiumSats ?? DEFAULT_BADGE_SATS;
   const unlockSats = post.premiumUnlockSats ?? Math.max(21, Math.round(badgeSats / 10));
   const priceLabel = (amount: number) => {
