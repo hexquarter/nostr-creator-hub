@@ -5,8 +5,8 @@ import {
   type Filter,
   type NostrEvent,
 } from "nostr-tools";
-import { getSatoshisAmountFromBolt11 } from "nostr-tools/nip57";
 import { queryEvents, queryEventsMany, publishEvent, getRelayList } from "./relays";
+import { amountFromInvoice } from "./zaps";
 import { EXCLUSIVE_SCHEME } from "./exclusive";
 import { emptyProfile, fetchProfiles, type Profile } from "./profiles";
 import { getPreferences } from "@/lib/preferences";
@@ -362,7 +362,7 @@ async function enrichCounts(ids: string[]): Promise<Map<string, NoteCounts>> {
     for (const id of ids) {
       if (zap.tags.some((t) => t[0] === "e" && t[1] === id)) {
         counts.get(id)!.zaps += 1;
-        if (bolt11) counts.get(id)!.zapSats += getSatoshisAmountFromBolt11(bolt11);
+        if (bolt11) counts.get(id)!.zapSats += amountFromInvoice(bolt11);
       }
     }
   }
@@ -767,7 +767,7 @@ export async function fetchNotifications(pubkey: string): Promise<NotificationIt
       targetId: firstTag(event, "e"),
       amountSats:
         event.kind === 9735 && firstTag(event, "bolt11")
-          ? getSatoshisAmountFromBolt11(firstTag(event, "bolt11")!)
+          ? amountFromInvoice(firstTag(event, "bolt11")!)
           : undefined,
       text: event.kind === 1 ? event.content : firstTag(event, "content") || undefined,
       createdAt: event.created_at,

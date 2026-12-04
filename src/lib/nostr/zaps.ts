@@ -1,11 +1,6 @@
 import type { NostrEvent } from "nostr-tools";
 import { bech32 } from "@scure/base";
-import {
-  getSatoshisAmountFromBolt11,
-  getZapEndpoint,
-  makeZapRequest,
-  useFetchImplementation,
-} from "nostr-tools/nip57";
+import { getZapEndpoint, makeZapRequest, useFetchImplementation } from "nostr-tools/nip57";
 import { getRelayList, publishEvent } from "./relays";
 import type { Profile } from "./profiles";
 import type { AppSigner } from "./signer";
@@ -23,9 +18,39 @@ export type ZapInvoice = {
 
 export function amountFromInvoice(invoice: string) {
   try {
-    return getSatoshisAmountFromBolt11(invoice);
+    return bolt11AmountSats(invoice);
   } catch {
     return 0;
+  }
+}
+
+/**
+ * BOLT-11 amount in sats. nostr-tools' parser mishandles regtest invoices
+ * (`lnbcrt…` returns NaN), so decode the amount from the bech32 hrp directly:
+ * the string before the data separator is `lnbc|lntb|lnbcrt` plus the amount,
+ * e.g. `lnbcrt5u` = 5×100 µBTC = 500 sats.
+ */
+export function bolt11AmountSats(invoice: string): number {
+  const trimmed = invoice.trim().toLowerCase();
+  const separator = trimmed.indexOf("1");
+  if (separator < 0) throw new Error("not a bolt11 string");
+  const hrp = trimmed.slice(0, separator);
+  const amountPart = hrp.replace(/^lnbcrt|^lntbrt|^lnbc|^lntb/, "");
+  if (!amountPart) return 0; // amountless invoice
+  const match = amountPart.match(/^(\d+)([munp])?$/);
+  if (!match) throw new Error("unparseable bolt11 amount");
+  const value = Number(match[1]);
+  switch (match[2]) {
+    case "m":
+      return Math.round(value * 100_000);
+    case "u":
+      return Math.round(value * 100);
+    case "n":
+      return Math.round(value * 10) / 10;
+    case "p":
+      return Math.round(value * 10_000) / 10_000;
+    default:
+      return value;
   }
 }
 
@@ -205,4 +230,50 @@ export async function requestPaymentInvoice(
   amountSats: number,
 ): Promise<string> {
   return (await requestPaymentDetails(destination, amountSats)).invoice;
+}
+
+export type ZapReceiptSummary = {
+  /** Sender pubkey (the zap request author), when the receipt carries it. */
+  sender: string;
+  amountSats: number;
+  receivedAt: number;
+};
+
+/** Public zap receipts (kind 9735) addressed to a pubkey, newest first. */
+export async function fetchZapReceipts(
+  pubkey: string,
+  timeout = 6000,
+  limit = 100,
+): Promise<ZapReceiptSummary[]> {
+  if (typeof window === "undefined") return [];
+  const { queryEvents } = await import("./relays");
+  const events = await queryEvents(
+    { kinds: [9735], "#p": [pubkey], limit },
+    { timeout, fresh: true },
+  );
+  const receipts: ZapReceiptSummary[] = [];
+  for (const event of events) {
+    const amountTag = event.tags.find(([name]) => name === "amount")?.[1];
+    const amountMsat = Number(amountTag);
+    if (!Number.isFinite(amountMsat) || amountMsat <= 0) continue;
+    let sender = event.tags.find(([name]) => name === "P")?.[1] ?? "";
+    if (!/^[0-9a-f]{64}$/i.test(sender)) {
+      // The zap request rides along in the description; its author paid.
+      try {
+        const zapRequest = JSON.parse(
+          event.tags.find(([name]) => name === "description")?.[1] ?? "",
+        );
+        if (/^[0-9a-f]{64}$/i.test(zapRequest?.pubkey ?? "")) sender = zapRequest.pubkey;
+      } catch {
+        // Anonymous zap — still counts.
+      }
+    }
+    receipts.push({
+      sender,
+      amountSats: Math.round(amountMsat / 1000),
+      receivedAt: event.created_at,
+    });
+  }
+  receipts.sort((a, b) => b.receivedAt - a.receivedAt);
+  return receipts;
 }

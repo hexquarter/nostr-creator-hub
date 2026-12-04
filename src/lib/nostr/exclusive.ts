@@ -1,5 +1,4 @@
 import { type Filter, type NostrEvent } from "nostr-tools";
-import { getSatoshisAmountFromBolt11 } from "nostr-tools/nip57";
 import { base64ToBytes, bytesToBase64, bytesToUtf8, hexToBytes, utf8ToBytes } from "../crypto";
 import { publishEvent, queryEvents } from "./relays";
 import type { AppSigner } from "./signer";
@@ -11,7 +10,7 @@ import {
   getPostUnlocks,
   postUnlockAnnouncementDTag,
 } from "./badges";
-import { lightningAddressUrl } from "./zaps";
+import { lightningAddressUrl, amountFromInvoice } from "./zaps";
 
 /**
  * Members-only posts are encrypted end to end: the relay only ever stores
@@ -657,7 +656,7 @@ async function badgeExpiryFromChain(input: {
   let counted = 0;
   for (const entry of entries) {
     if (!(await isInvoiceSettled(input.address, entry.pr))) continue;
-    if (input.floorSats > 0 && getSatoshisAmountFromBolt11(entry.pr) < input.floorSats) continue;
+    if (input.floorSats > 0 && amountFromInvoice(entry.pr) < input.floorSats) continue;
     expirySeconds = Math.max(expirySeconds, entry.ts) + BADGE_DAYS_SECONDS;
     counted += 1;
   }
@@ -846,7 +845,7 @@ async function authorizeRequest(input: {
     const expected = await expectedPriceFor({ creator: input.creator, postId: request.postId });
     let paid = 0;
     try {
-      paid = getSatoshisAmountFromBolt11(request.invoice);
+      paid = amountFromInvoice(request.invoice);
     } catch {
       paid = 0;
     }

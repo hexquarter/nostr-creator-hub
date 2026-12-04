@@ -531,6 +531,34 @@ const aurora2 = await launchContext(browser, "aurora-2");
     }
   });
 
+  await run("aurora: creator dashboard shows earnings, subscribers and activity", async () => {
+    await p.goto(`${APP}/premium`, { waitUntil: "domcontentloaded" });
+    // The dashboard reads fan receipts + zap receipts from relays.
+    let body = "";
+    for (let i = 0; i < 5; i++) {
+      await sleep(5000);
+      body = (await p.evaluate(() => document.body.innerText)).toLowerCase();
+      if (/sats earned · all time/.test(body) && /recent activity/.test(body)) break;
+    }
+    const checks = {
+      "earnings headline": /sats earned · all time/.test(body),
+      "activity chart": /sats per day · last 30 days/.test(body),
+      "subscribers list": /subscribers/.test(body),
+      "activity feed": /recent activity/.test(body),
+      "member entry": /joined your membership/.test(body),
+      "zap entry": /zapped you/.test(body),
+      "unlock entry": /unlocked a post/.test(body),
+      "payment amounts": /\+\d[\d,]* sats/.test(body),
+    };
+    const missing = Object.entries(checks)
+      .filter(([, ok]) => !ok)
+      .map(([name]) => name);
+    if (missing.length > 0) {
+      await shot(p, "aurora-dashboard-missing");
+      throw new Error(`dashboard missing: ${missing.join(", ")}`);
+    }
+  });
+
   await run("aurora: sees bolt as a member", async () => {
     await p.goto(`${APP}/profile`, { waitUntil: "domcontentloaded" });
     await sleep(3500);
@@ -592,7 +620,10 @@ const nova = await launchContext(browser, "nova");
       .getByText(/Post unlocked|Unlocked/i)
       .first()
       .waitFor({ timeout: 90000 });
-    await p.getByRole("button", { name: "Start reading" }).click().catch(() => {});
+    await p
+      .getByRole("button", { name: "Start reading" })
+      .click()
+      .catch(() => {});
     await sleep(3000);
     await p.goto(`${APP}/profile?pubkey=${ids.aurora.npub}`, { waitUntil: "domcontentloaded" });
     // The key request is answered by the creator's key server on its poll

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { EventTemplate, NostrEvent } from "nostr-tools";
 import { queryEvents } from "./relays";
+import { amountFromInvoice } from "./zaps";
 import type { FeedNote } from "./social";
 
 /**
@@ -228,18 +229,99 @@ export async function announceCreatorBadge(input: {
 /** How many readers currently hold a creator's badge. */
 export async function fetchCreatorMembers(creator: string, timeout = 5000): Promise<number> {
   if (typeof window === "undefined") return 0;
+  const { members } = await fetchCreatorReceipts(creator, timeout);
+  const now = Math.floor(Date.now() / 1000);
+  return members.filter((member) => member.expiresAt > now).length;
+}
+
+export type MemberReceipt = {
+  member: string;
+  /** Sats paid by the newest invoice on the membership. */
+  sats: number;
+  /** Sats paid across the whole renewal chain. */
+  earnedSats: number;
+  /** Newest receipt timestamp (unix seconds). */
+  purchasedAt: number;
+  /** Expiry from the receipt's `expires` tag (unix seconds). */
+  expiresAt: number;
+  invoiceChain: string[];
+};
+
+export type UnlockReceipt = {
+  fan: string;
+  postId: string;
+  sats: number;
+  purchasedAt: number;
+};
+
+export type CreatorReceipts = {
+  /** One entry per member: their newest badge receipt. */
+  members: MemberReceipt[];
+  /** Single-post unlock proofs fans published against this creator. */
+  unlocks: UnlockReceipt[];
+};
+
+/**
+ * Everything fans have published against this creator: badge receipts
+ * (`crays:badge:`) and single-post unlock proofs (`crays:unlock:`). Requests
+ * and key deliveries share the kind and are filtered out by d-tag.
+ */
+export async function fetchCreatorReceipts(
+  creator: string,
+  timeout = 6000,
+): Promise<CreatorReceipts> {
+  const empty: CreatorReceipts = { members: [], unlocks: [] };
+  if (typeof window === "undefined") return empty;
   const events = await queryEvents(
-    { kinds: [BADGE_ANNOUNCE_KIND], "#d": [badgeAnnouncementDTag(creator)], limit: 500 },
+    { kinds: [BADGE_ANNOUNCE_KIND], "#p": [creator], limit: 500 },
     { timeout, fresh: true },
   );
-  const now = Math.floor(Date.now() / 1000);
-  const holders = new Set<string>();
+
+  const badgeDTag = badgeAnnouncementDTag(creator);
+  const newestBadge = new Map<string, NostrEvent>();
+  const unlockByFanPost = new Map<string, NostrEvent>();
   for (const event of events) {
-    const expires = Number(tagValue(event, "expires"));
-    if (!Number.isFinite(expires) || expires <= now) continue;
-    holders.add(event.pubkey);
+    const d = tagValue(event, "d") ?? "";
+    if (d === badgeDTag) {
+      const current = newestBadge.get(event.pubkey);
+      if (!current || current.created_at < event.created_at) newestBadge.set(event.pubkey, event);
+    } else if (d.startsWith("crays:unlock:")) {
+      const postId = d.slice("crays:unlock:".length);
+      if (!postId) continue;
+      const slot = `${event.pubkey}:${postId}`;
+      const current = unlockByFanPost.get(slot);
+      if (!current || current.created_at < event.created_at) unlockByFanPost.set(slot, event);
+    }
   }
-  return holders.size;
+
+  const members: MemberReceipt[] = [];
+  for (const event of newestBadge.values()) {
+    const chain = [
+      ...event.tags.filter((tag) => tag[0] === "pr-chain").flatMap((tag) => tag.slice(1)),
+      tagValue(event, "pr"),
+    ].filter((value): value is string => typeof value === "string" && value.length >= 50);
+    const amounts = chain.map((invoice) => amountFromInvoice(invoice)).filter((sats) => sats > 0);
+    members.push({
+      member: event.pubkey,
+      sats: amounts.length ? amounts[amounts.length - 1] : Number(tagValue(event, "amount")) || 0,
+      earnedSats: amounts.reduce((sum, sats) => sum + sats, 0),
+      purchasedAt: event.created_at,
+      expiresAt: Number(tagValue(event, "expires")) || 0,
+      invoiceChain: chain,
+    });
+  }
+  members.sort((a, b) => b.purchasedAt - a.purchasedAt);
+
+  const unlocks: UnlockReceipt[] = [...unlockByFanPost.values()]
+    .map((event) => ({
+      fan: event.pubkey,
+      postId: (tagValue(event, "d") ?? "").slice("crays:unlock:".length),
+      sats: Number(tagValue(event, "amount")) || 0,
+      purchasedAt: event.created_at,
+    }))
+    .sort((a, b) => b.purchasedAt - a.purchasedAt);
+
+  return { members, unlocks };
 }
 
 /** The badge price is set by the creator's latest members-only post. */
