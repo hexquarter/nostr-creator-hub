@@ -78,7 +78,7 @@ import {
   setKeyOwner,
   startCreatorKeyServer,
 } from "@/lib/nostr/exclusive";
-import { setCreatorPassOwner } from "@/lib/nostr/creator-pass";
+import { restoreCreatorPassFromRelay, setCreatorPassOwner } from "@/lib/nostr/creator-pass";
 
 export type NostrAuthMethod = "passkey" | "nsec" | "bunker" | "nostr-connect" | "nip07";
 
@@ -266,6 +266,9 @@ export function NostrProvider({ children }: { children: ReactNode }) {
     // Membership and single-post purchases are signed events, so they follow
     // the account to any device even though the local cache starts empty.
     void syncCreatorPurchases(pubkey).catch(() => undefined);
+    // The creator pass publishes its own receipt, so a paying creator can
+    // switch devices without losing the subscription.
+    void restoreCreatorPassFromRelay(pubkey).catch(() => undefined);
     // Content keys for exclusive posts belong to the account, like purchases.
     setKeyOwner(pubkey);
   }, []);

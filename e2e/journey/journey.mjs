@@ -549,6 +549,8 @@ const aurora2 = await launchContext(browser, "aurora-2");
       "zap entry": /zapped you/.test(body),
       "unlock entry": /unlocked a post/.test(body),
       "payment amounts": /\+\d[\d,]* sats/.test(body),
+      // The pass receipt is restored from the relays on a fresh device.
+      "pass restored": /active · \d+ days left/.test(body),
     };
     const missing = Object.entries(checks)
       .filter(([, ok]) => !ok)

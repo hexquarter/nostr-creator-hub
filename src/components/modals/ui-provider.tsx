@@ -2041,6 +2041,7 @@ const CREATOR_PASS_FALLBACK_SATS = 500_000;
 function UpgradeModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ui = useUI();
   const nostr = useNostr();
+  const signAndPublish = nostr.signAndPublish;
   const devSettings = useDevPaymentSettings();
   const lightningDisabled = DEV_PAYMENTS_ENABLED && devSettings.disableLightning;
   const pass = useCreatorPass();
@@ -2123,7 +2124,10 @@ function UpgradeModal({ open, onClose }: { open: boolean; onClose: () => void })
         const body = (await response.json()) as { settled?: boolean; status?: string };
         if (cancelled) return;
         if (body.settled === true) {
-          activateCreatorPass(quote);
+          activateCreatorPass(quote, {
+            invoice,
+            signAndPublish,
+          });
           toast.success("Payment received — Crays premium is active");
           onClose();
           return;
@@ -2165,7 +2169,11 @@ function UpgradeModal({ open, onClose }: { open: boolean; onClose: () => void })
       }
       await nostr.payInvoice(details.invoice);
       // A successful wallet payment is proof enough to activate immediately.
-      activateCreatorPass(amount);
+      // The signed receipt is published so the pass restores on any device.
+      activateCreatorPass(amount, {
+        invoice: details.invoice,
+        signAndPublish,
+      });
       toast.success("Payment sent — Crays premium is active");
       onClose();
     } catch (err) {
