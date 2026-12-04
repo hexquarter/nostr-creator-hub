@@ -1,12 +1,19 @@
 import { SimplePool, type Filter, type NostrEvent } from "nostr-tools";
 
-/** Relays that Crays reads and writes by default. */
-export const DEFAULT_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://nos.lol",
-  "wss://relay.primal.net",
-  "wss://relay.nostr.band",
-] as const;
+/**
+ * Relays that Crays reads and writes by default.
+ *
+ * A build can override them with VITE_RELAYS (comma-separated) — useful for a
+ * beta deployment that should only talk to a curated relay set.
+ */
+const ENV_RELAYS = (import.meta.env.VITE_RELAYS ?? "")
+  .split(",")
+  .map((relay) => relay.trim())
+  .filter(Boolean);
+
+export const DEFAULT_RELAYS: readonly string[] = ENV_RELAYS.length
+  ? Object.freeze(ENV_RELAYS)
+  : ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.nostr.band"];
 
 /** PriceStr publishes its signed oracle events here (plus backups). */
 export const PRICE_RELAYS = [

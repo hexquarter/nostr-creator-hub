@@ -1,0 +1,13 @@
+{
+  "name": "crays-e2e-lib",
+  "private": true,
+  "type": "module",
+  "description": "Shared helper dependencies for the Crays end-to-end journey (gateway, faucet, protocol tests).",
+  "dependencies": {
+    "@breeztech/breez-sdk-spark": "0.29.0",
+    "@scure/bip39": "2.0.1",
+    "nostr-tools": "^2.26.1",
+    "playwright": "^1.65.2",
+    "ws": "^8.18.0"
+  }
+}

@@ -115,7 +115,10 @@ type LnurlPayResponse = {
 
 export function lightningAddressUrl(address: string) {
   const [name, domain] = address.split("@");
-  if (!name || !domain || !domain.includes(".")) {
+  // Local development addresses (name@localhost:3777) are allowed despite not
+  // having a dotted domain; everything else must look like name@domain.
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(domain ?? "");
+  if (!name || !domain || (!domain.includes(".") && !isLocal)) {
     throw new Error("That doesn't look like a Lightning address (name@domain).");
   }
   return `https://${domain}/.well-known/lnurlp/${encodeURIComponent(name)}`;

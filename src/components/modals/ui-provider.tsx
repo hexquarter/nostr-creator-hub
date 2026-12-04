@@ -75,6 +75,7 @@ import { usePreferences } from "@/lib/preferences";
 import {
   DEV_PAYMENTS_ENABLED,
   lightningPaymentsDisabled,
+  preferNwcWallet,
   simulatePremiumAccess,
   useDevPaymentSettings,
 } from "@/lib/payments/dev-payments";
@@ -1277,6 +1278,8 @@ function BadgeModal({
   const buyingPost = mode === "post" && Boolean(options.postId);
   const sats = buyingPost ? postSats : subscriptionSats;
   const usd = satsToUsd(sats, btc);
+  // A current member can renew early: renewals stack onto the existing expiry.
+  const [renewing, setRenewing] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -1509,7 +1512,7 @@ function BadgeModal({
   grantRef.current = grantPurchase;
   useEffect(() => {
     if (!open || !invoice || !verifyUrl) return;
-    if (owned || (unlocked && buyingPost)) return;
+    if ((owned && !renewing) || (unlocked && buyingPost)) return;
     let cancelled = false;
     let timer: number | undefined;
     const deadline = Date.now() + 30 * 60 * 1000;
@@ -1561,7 +1564,7 @@ function BadgeModal({
         </DialogHeader>
 
         <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
-          {owned || (unlocked && buyingPost) ? (
+          {owned && !renewing ? (
             <div className="rounded-xl bg-gradient-to-br from-emerald-50 to-teal-50 p-5 text-center ring-1 ring-emerald-100">
               <p className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-emerald-700">
                 <Check className="size-3.5" />{" "}
@@ -1577,6 +1580,14 @@ function BadgeModal({
                   ? `Paid ${owned.sats.toLocaleString()} sats · no auto-renew`
                   : "One-time purchase · it stays in your library"}
               </p>
+              {owned && !buyingPost && (
+                <button
+                  onClick={() => setRenewing(true)}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11.5px] font-semibold text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-50"
+                >
+                  Extend · {subscriptionSats.toLocaleString()} sats
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -1903,7 +1914,7 @@ function BadgeModal({
         </div>
 
         <DialogFooter>
-          {owned || (unlocked && buyingPost) ? (
+          {owned && !renewing ? (
             <PrimaryBtn className="w-full" onClick={onClose}>
               Start reading
             </PrimaryBtn>
@@ -2656,8 +2667,8 @@ function SendModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   // Without a NIP-47 connection the browser's Breez wallet pays instead.
   // Payment source priority: the self-custodial browser wallet first (it is
   // created on demand if needed), then a connected NIP-47 wallet.
-  const breezSend = breez.available;
-  const nwcSend = !breezSend && nostr.wallet.connected;
+  const breezSend = breez.available && !preferNwcWallet();
+  const nwcSend = nostr.wallet.connected && (preferNwcWallet() || !breez.available);
   const canPay = breezSend || nwcSend || breez.canCreate;
   // Amounts default to USD; sats is the canonical unit payments settle in.
   const [unit, setUnit] = useState<AmountUnit>("usd");

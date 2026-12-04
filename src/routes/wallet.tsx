@@ -16,6 +16,7 @@ import { useUI } from "@/components/modals/ui-provider";
 import { useNostr } from "@/components/nostr-provider";
 import { useBreez } from "@/components/breez-provider";
 import { useBtcPrice, formatUsd, formatSats } from "@/lib/nostr/price";
+import { preferNwcWallet } from "@/lib/payments/dev-payments";
 import type { NwcTransaction } from "@/lib/nostr/nwc";
 import { timeAgo } from "@/lib/format";
 import { toast } from "sonner";
@@ -100,13 +101,14 @@ function WalletPage() {
 
   // Open the browser's Breez wallet so its balance shows up here, creating it
   // on first visit (the seed is generated locally; no manual step). Cheap
-  // no-op when card checkout isn't configured.
+  // no-op when card checkout isn't configured. Skipped when the user prefers
+  // an external NIP-47 wallet (dev setting) so that one stays in charge.
   useEffect(() => {
     if (breez.available) {
       void breez.refresh();
       return;
     }
-    if (breez.canCreate) void breez.create();
+    if (breez.canCreate && !preferNwcWallet()) void breez.create();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [breez.available]);
 

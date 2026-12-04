@@ -107,7 +107,12 @@ async function queryAll(relays: string[], filter: Filter, timeout: number): Prom
   return out;
 }
 
+const dmRelayCache = new Map<string, { relays: string[]; at: number }>();
+
+/** NIP-10050 inbox relays a pubkey listens on, cached briefly. */
 async function discoverDmRelays(pubkey: string): Promise<string[]> {
+  const cached = dmRelayCache.get(pubkey);
+  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.relays;
   const sources = Array.from(new Set([...getRelayList(), ...DM_RELAY_FALLBACKS]));
   try {
     const events = await queryAll(sources, { kinds: [10050], authors: [pubkey], limit: 1 }, 4500);
@@ -120,6 +125,7 @@ async function discoverDmRelays(pubkey: string): Promise<string[]> {
         if (url) relays.push(url);
       }
     }
+    dmRelayCache.set(pubkey, { relays, at: Date.now() });
     return relays;
   } catch {
     return [];
@@ -225,11 +231,17 @@ async function sendNip17(
   );
 
   const results = await Promise.allSettled(wraps.map((wrap) => publishEvent(wrap, publishRelays)));
-  const delivered = results.some((result) => result.status === "fulfilled");
-  if (!delivered) {
-    throw new Error("Couldn't deliver the message to any relay.");
+  // The recipient's wrap is the one that matters: if only the sender's own
+  // copy landed, the message never reached the other person.
+  const recipientWrap =
+    wraps.find((wrap) => firstTag(wrap, "p") === recipient) ?? wraps[wraps.length - 1];
+  const recipientResult = results[wraps.indexOf(recipientWrap)];
+  if (recipientResult?.status === "rejected") {
+    throw new Error(
+      "Couldn't deliver the message to any relay. Check your connection and try again.",
+    );
   }
-  return wraps.find((wrap) => firstTag(wrap, "p") === recipient) ?? wraps[wraps.length - 1];
+  return recipientWrap;
 }
 
 /**

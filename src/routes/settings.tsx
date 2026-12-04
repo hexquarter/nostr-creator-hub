@@ -342,6 +342,12 @@ function Settings() {
                       setDevPaymentSettings({ disableLightning: !devSettings.disableLightning })
                     }
                   />
+                  <PrefRow
+                    title="Prefer NWC wallet"
+                    desc="Pay through the connected Nostr Wallet Connect wallet even when the built-in Breez wallet exists — for testing against regtest or external wallets."
+                    on={devSettings.preferNwc}
+                    onToggle={() => setDevPaymentSettings({ preferNwc: !devSettings.preferNwc })}
+                  />
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-2">

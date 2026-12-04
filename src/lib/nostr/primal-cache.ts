@@ -174,6 +174,26 @@ export async function primalUserSearchEvents(query: string, limit: number): Prom
   );
 }
 
+/** Pubkeys of famous creators, from Primal's curated featured-authors list. */
+export async function primalFeaturedAuthorPubkeys(): Promise<string[]> {
+  const events = await cacheRequest("get_featured_authors", {}, 3000);
+  for (const event of events) {
+    // 10000148 = FEATURED_AUTHORS: a bare JSON array of hex pubkeys.
+    if (event.kind !== 10000148) continue;
+    let parsed: unknown;
+    try {
+      parsed = typeof event.content === "string" ? JSON.parse(event.content) : event.content;
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) continue;
+    return parsed.filter(
+      (pubkey): pubkey is string => typeof pubkey === "string" && /^[0-9a-f]{64}$/i.test(pubkey),
+    );
+  }
+  return [];
+}
+
 /** Follower counts keyed by pubkey, from Primal's precomputed user stats. */
 export async function primalFollowerCounts(pubkeys: string[]): Promise<Map<string, number>> {
   const map = new Map<string, number>();

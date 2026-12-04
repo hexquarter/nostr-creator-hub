@@ -1,0 +1,9 @@
+node_modules/
+regtest/bitcoin/
+regtest/lightning-creator/
+regtest/lightning-fan/
+regtest/certs/
+regtest/state.json
+regtest/nwc-uri.txt
+journey/identities.json
+journey/shots/

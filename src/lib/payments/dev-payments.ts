@@ -14,10 +14,13 @@ export const DEV_PAYMENTS_ENABLED =
 export type DevPaymentSettings = {
   /** Hide Lightning checkout / invoices and force the card or dev flow. */
   disableLightning: boolean;
+  /** Route payments through the connected NIP-47 wallet even when the built-in
+   *  Breez wallet exists — for testing against regtest / external wallets. */
+  preferNwc: boolean;
 };
 
 const STORAGE_KEY = "crays.dev-payments.v1";
-const DEFAULTS: DevPaymentSettings = { disableLightning: false };
+const DEFAULTS: DevPaymentSettings = { disableLightning: false, preferNwc: false };
 
 let cache: DevPaymentSettings | null = null;
 const listeners = new Set<() => void>();
@@ -32,7 +35,10 @@ function load(): DevPaymentSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
     const parsed = JSON.parse(raw) as Partial<DevPaymentSettings>;
-    return { disableLightning: parsed.disableLightning === true };
+    return {
+      disableLightning: parsed.disableLightning === true,
+      preferNwc: parsed.preferNwc === true,
+    };
   } catch {
     return DEFAULTS;
   }
@@ -59,6 +65,11 @@ export function setDevPaymentSettings(patch: Partial<DevPaymentSettings>) {
 
 export function lightningPaymentsDisabled(): boolean {
   return DEV_PAYMENTS_ENABLED && getDevPaymentSettings().disableLightning;
+}
+
+/** True when a NIP-47 wallet should win over the built-in browser wallet. */
+export function preferNwcWallet(): boolean {
+  return DEV_PAYMENTS_ENABLED && getDevPaymentSettings().preferNwc;
 }
 
 const getServerSnapshot = () => DEFAULTS;

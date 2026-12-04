@@ -120,8 +120,15 @@ async function createSdk(): Promise<BreezSdk> {
     storeWalletId(walletId);
   }
 
-  const config = breez.defaultConfig("mainnet");
-  config.apiKey = API_KEY;
+  // VITE_BREEZ_NETWORK lets a beta/staging build target another Spark network
+  // ("regtest" or "signet"); production builds keep Spark mainnet. The Breez
+  // API key is a mainnet requirement — regtest rejects it.
+  const network = (import.meta.env.VITE_BREEZ_NETWORK ?? "mainnet") as
+    | "mainnet"
+    | "regtest"
+    | "signet";
+  const config = breez.defaultConfig(network);
+  config.apiKey = network === "mainnet" ? API_KEY : undefined;
   // Background tasks let the SDK claim MoonPay's on-chain deposit and finish
   // conversions without the checkout modal having to stay in the foreground.
   config.backgroundTasksEnabled = true;

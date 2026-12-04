@@ -18,6 +18,18 @@ yarn lint           # eslint
 yarn build          # production build
 ```
 
+### Build-time configuration
+
+| Variable                       | Purpose                                                                                                                      |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_RELAYS`                  | Optional. Comma-separated relay URLs that **replace** the default set — for a beta that should only talk to curated relays.   |
+| `VITE_BREEZ_NETWORK`           | Optional. Spark network for the built-in wallet: `mainnet` (default), `regtest` or `signet`. Regtest needs no API key.         |
+| `VITE_BREEZ_API_KEY`           | Breez SDK API key ([request one here](https://breez.technology/request-api-key/)). Required on mainnet to enable MoonPay card checkout. |
+| `VITE_BREEZ_MOONPAY_DELIVERY`  | Optional. `crosschain` (default) buys USDC on Solana for faster arrival; `bitcoin` forces MoonPay's on-chain BTC delivery.   |
+| `VITE_CRAYS_LIGHTNING_ADDRESS` | Lightning address (or LNURL) that receives Crays premium. Required — the `crays@npub.cash` fallback cannot issue invoices.   |
+| `VITE_CRAYS_DEV_PAYMENTS`      | Optional. Set to `true` in a staging build to show the developer payment tools (disable Lightning, prefer NWC, simulate premium). |
+| `VITE_CRAYS_KEYBOX_URL`        | Optional. Keybox worker URL so purchases unlock while the creator is offline (see below).                                    |
+
 ## Payments
 
 ### Fan checkout: Apple Pay / card by default, Lightning in advanced mode
@@ -201,3 +213,33 @@ npx serve dist/client   # or any static server, mounted at /<repo>/
 
 Without `GITHUB_PAGES=true`, `yarn build` keeps the default server output
 (`.output/`) used by Lovable/Cloudflare.
+
+## End-to-end testing on regtest
+
+`e2e/` runs the whole user journey — browsing, following, subscribing,
+unlocking members-only posts, zapping, commenting, DMs — with three throwaway
+Nostr identities and **real Lightning payments between two regtest CLN nodes**.
+The built-in Breez wallet also supports `VITE_BREEZ_NETWORK=regtest` (the
+Lightspark-hosted regtest network, funded by its faucet); the CLN path below
+works fully offline and needs no third-party service.
+
+```bash
+# 1. Regtest payment infrastructure (bitcoind + two CLN nodes) and a local
+#    relay for NWC traffic:
+docker compose -f e2e/regtest/docker-compose.yml up -d
+node e2e/regtest/setup.mjs          # funds the nodes, opens the channel
+
+# 2. The payment gateway: LNURL-pay + LUD-21 verify for the creator, a NIP-47
+#    (Nostr Wallet Connect) service for the fan, and NIP-57 zap receipts.
+node e2e/regtest/gateway.mjs        # https://localhost:3777 (self-signed)
+
+# 3. The journey: three browser contexts drive the real UI.
+node e2e/regtest/rebalance.mjs      # optional: keeps channel liquidity topped up
+node e2e/journey/journey.mjs        # expects `yarn dev` on :8082 with
+                                    # VITE_CRAYS_LIGHTNING_ADDRESS=crays@localhost:3777
+```
+
+Protocol-level checks live in `e2e/lib/` (`gateway-test.mjs` exercises
+LNURL → invoice → NWC payment → LUD-21 verify → zap receipt end to end). The
+gateway's regtest keys and node state live in `e2e/regtest/state.json`
+(git-ignored) — delete the regtest directories and re-run setup to start over.

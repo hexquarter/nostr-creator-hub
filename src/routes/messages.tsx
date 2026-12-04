@@ -73,6 +73,17 @@ function Messages() {
     void load();
   }, [load]);
 
+  // New DMs arrive asynchronously (NIP-17 gift wraps), so refresh while the
+  // page is open instead of requiring a reload.
+  useEffect(() => {
+    if (!pubkey) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 12_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pubkey]);
+
   const threads = useMemo(() => groupThreads(messages), [messages]);
 
   useEffect(() => {

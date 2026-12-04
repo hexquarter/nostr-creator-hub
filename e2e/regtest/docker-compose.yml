@@ -1,0 +1,55 @@
+services:
+  bitcoind:
+    image: bitcoin/bitcoin:27.0
+    container_name: crays-bitcoind
+    platform: linux/amd64
+    command:
+      - -regtest
+      - -printtoconsole
+      - -rpcuser=crays
+      - -rpcpassword=crays
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -rpcthreads=8
+      - -txindex=0
+      - -fallbackfee=0.0002
+      - -mintxfee=0.00001
+      - -rest
+    ports:
+      - "127.0.0.1:18443:18443"
+      - "127.0.0.1:18444:18444"
+    volumes:
+      - ./bitcoin:/root/.bitcoin
+    healthcheck:
+      test: ["CMD", "bitcoin-cli", "-regtest", "-rpcuser=crays", "-rpcpassword=crays", "getblockchaininfo"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  lightning-creator:
+    image: elementsproject/lightningd:latest
+    container_name: crays-lightning-creator
+    platform: linux/amd64
+    depends_on:
+      bitcoind:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      LIGHTNINGD_NETWORK: regtest
+      LIGHTNINGD_DATA: /root/.lightning
+    volumes:
+      - ./lightning-creator:/root/.lightning
+
+  lightning-fan:
+    image: elementsproject/lightningd:latest
+    container_name: crays-lightning-fan
+    platform: linux/amd64
+    depends_on:
+      bitcoind:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      LIGHTNINGD_NETWORK: regtest
+      LIGHTNINGD_DATA: /root/.lightning
+    volumes:
+      - ./lightning-fan:/root/.lightning

@@ -69,6 +69,7 @@ import { NwcClient, type NwcTransaction } from "@/lib/nostr/nwc";
 import { lightningAddressFor } from "@/lib/nostr/lightning";
 import { requestZapInvoice } from "@/lib/nostr/zaps";
 import { hasBreezWallet, payLightningInvoice } from "@/lib/payments/breez-wallet";
+import { preferNwcWallet } from "@/lib/payments/dev-payments";
 import { setPurchaseOwner, syncCreatorPurchases } from "@/lib/nostr/badges";
 import {
   deliverNewPostKeys,
@@ -770,7 +771,8 @@ export function NostrProvider({ children }: { children: ReactNode }) {
         signer: signerRef.current,
       });
       // Priority: the self-custodial browser wallet, then a NIP-47 wallet.
-      if (hasBreezWallet()) {
+      // Dev settings can flip that to test against external regtest wallets.
+      if (hasBreezWallet() && !preferNwcWallet()) {
         await payLightningInvoice({
           invoice: invoice.invoice,
           amountSats: input.amountSats,

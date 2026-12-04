@@ -11,6 +11,7 @@ import { MobileTopBar } from "@/components/mobile-topbar";
 import { useNostr } from "@/components/nostr-provider";
 import { useUI } from "@/components/modals/ui-provider";
 import { fetchFeed, type FeedNote } from "@/lib/nostr/social";
+import { primalFeaturedAuthorPubkeys } from "@/lib/nostr/primal-cache";
 import { invalidateQueries } from "@/lib/nostr/relays";
 
 export const Route = createFileRoute("/")({
@@ -45,7 +46,6 @@ function Home() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const followingKey = nostr.following.join(",");
   const signedOut = !nostr.account;
 
   const load = useCallback(
@@ -53,19 +53,6 @@ function Home() {
       setLoading(true);
       setError("");
       try {
-        // The following feed must only ever contain followed authors: when the
-        // follow list is empty or quiet we show the empty state instead of
-        // substituting random global content. The author filter is capped —
-        // relays refuse very large author lists outright.
-        if (tab === "following" && nostr.following.length === 0) {
-          setNotes([]);
-          return;
-        }
-        const authors =
-          tab === "following" && nostr.following.length > 0
-            ? nostr.following.slice(0, 100)
-            : undefined;
-        const result = await fetchFeed({ limit: 60, authors, timeout: 9000 });
         // Picture-first feed: NIP-68 media and posts carrying images/videos
         // lead, pure-text notes follow — each group newest first.
         const visualFirst = (list: FeedNote[]) => {
@@ -73,6 +60,36 @@ function Home() {
             note.images.length > 0 || note.videos.length > 0 || note.media.length > 0;
           return [...list.filter(isVisual), ...list.filter((note) => !isVisual(note))];
         };
+        // The following feed must only ever contain followed authors: when the
+        // follow list is empty or quiet we show the empty state instead of
+        // substituting random global content. The author filter is capped —
+        // relays refuse very large author lists outright.
+        if (tab === "following" && nostr.following.length === 0 && nostr.account) {
+          setNotes([]);
+          return;
+        }
+        // Signed out: show the latest posts of the most famous content
+        // creators (Primal's curated featured-authors list). If the list or
+        // the relay read fails, fall back to the global feed.
+        if (tab === "following" && nostr.following.length === 0 && !nostr.account) {
+          const famous = await primalFeaturedAuthorPubkeys();
+          const result = await fetchFeed({
+            limit: 60,
+            authors: famous.slice(0, 100),
+            timeout: 9000,
+          });
+          const notes = visualFirst(result);
+          if (signal?.cancelled) return;
+          setNotes(
+            notes.length > 0 ? notes : visualFirst(await fetchFeed({ limit: 60, timeout: 9000 })),
+          );
+          return;
+        }
+        const authors =
+          tab === "following" && nostr.following.length > 0
+            ? nostr.following.slice(0, 100)
+            : undefined;
+        const result = await fetchFeed({ limit: 60, authors, timeout: 9000 });
         if (signal?.cancelled) return;
         setNotes(visualFirst(result));
       } catch (err) {
@@ -83,9 +100,9 @@ function Home() {
         if (!signal?.cancelled) setLoading(false);
       }
     },
-    // followingKey captures follow-list changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tab, followingKey],
+    // The account decides between the signed-in following feed and the
+    // signed-out famous-creators feed.
+    [tab, nostr.account, nostr.following],
   );
 
   useEffect(() => {
@@ -135,7 +152,7 @@ function Home() {
               </h1>
               <p className="mt-1.5 text-[13px] text-zinc-500">
                 {signedOut
-                  ? "Discover creators and live posts from across Nostr."
+                  ? "Latest posts from the most famous creators on Nostr."
                   : "Only posts from the creators you follow — no algorithm in the way."}
               </p>
             </div>
@@ -152,7 +169,7 @@ function Home() {
           {signedOut && (
             <div>
               <h2 className="text-[17px] font-semibold tracking-tight text-zinc-900">
-                Creators live on Nostr
+                Top creators on Nostr
               </h2>
             </div>
           )}
@@ -179,7 +196,7 @@ function Home() {
               body={
                 tab === "following" && nostr.account
                   ? "Follow a few creators and their posts will show up here, newest first."
-                  : "Be the first to post something on this relay set."
+                  : "No notes reached the relays just now. Try again in a moment."
               }
               actionLabel="Discover creators"
               onAction={() => {
