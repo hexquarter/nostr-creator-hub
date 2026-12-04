@@ -208,6 +208,19 @@ const wallet2Sk = (() => {
   return sk;
 })();
 const wallet2Pubkey = getPublicKey(wallet2Sk);
+// A third service for Nova (single-post unlock buyer).
+const wallet3Sk = (() => {
+  if (state.nwc3?.secret) return Buffer.from(state.nwc3.secret, "hex");
+  const sk = generateSecretKey();
+  state.nwc3 = {
+    secret: Buffer.from(sk).toString("hex"),
+    pubkey: getPublicKey(sk),
+    relay: state.nwc.relay,
+  };
+  fs.writeFileSync(path.join(HERE, "state.json"), JSON.stringify(state, null, 2));
+  return sk;
+})();
+const wallet3Pubkey = getPublicKey(wallet3Sk);
 
 function respondFor(serviceSk, requestEvent, resultType, result, error) {
   const clientPk = requestEvent.pubkey;
@@ -369,6 +382,7 @@ function connectNwcService(serviceSk, servicePubkey, tag) {
 function connectNwc() {
   connectNwcService(walletSk, walletPubkey, "fan");
   connectNwcService(wallet2Sk, wallet2Pubkey, "aurora");
+  connectNwcService(wallet3Sk, wallet3Pubkey, "nova");
 }
 
 // ---------- HTTP(S) server ----------

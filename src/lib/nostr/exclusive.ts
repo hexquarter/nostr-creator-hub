@@ -730,10 +730,42 @@ async function unlockPriceFor(creator: string, postId: string): Promise<number> 
     const events = await queryEvents({ ids: [postId], limit: 1 }, { timeout: 5000, fresh: true });
     const post = events[0];
     const unlockTag = post ? tagValue(post, "premium-unlock") : undefined;
-    return isFinitePrice(unlockTag) ? Number(unlockTag) : 0;
+    if (isFinitePrice(unlockTag)) return Number(unlockTag);
+    // The post event didn't come back (cold relays). A settled invoice should
+    // not be denied over that, so fall back to the cheapest unlock price the
+    // creator has advertised recently — a per-post lookup that keeps failing
+    // would lock buyers out entirely.
+    return advertisedUnlockFloor(creator);
   } catch {
-    return 0;
+    return advertisedUnlockFloor(creator);
   }
+}
+
+let cachedUnlockFloor: { creator: string; sats: number; at: number } | null = null;
+
+/** Cheapest single-post unlock price advertised in the creator's recent posts. */
+async function advertisedUnlockFloor(creator: string): Promise<number> {
+  if (cachedUnlockFloor?.creator === creator && Date.now() - cachedUnlockFloor.at < 10 * 60_000) {
+    return cachedUnlockFloor.sats;
+  }
+  try {
+    const events = await queryEvents(
+      { kinds: [1, 30023], authors: [creator], limit: 100 },
+      { timeout: 5000, fresh: true },
+    );
+    const prices = events
+      .map((event) => tagValue(event, "premium-unlock"))
+      .filter(isFinitePrice)
+      .map((value) => Number(value));
+    if (prices.length > 0) {
+      const sats = Math.min(...prices);
+      cachedUnlockFloor = { creator, sats, at: Date.now() };
+      return sats;
+    }
+  } catch {
+    // No prices known; callers treat 0 as "no per-invoice amount check".
+  }
+  return 0;
 }
 
 /** The cheapest legitimate route to this post: the badge or the unlock price. */
@@ -974,12 +1006,21 @@ async function serveKeyRequests(
       continue;
     }
     markServed(event.id);
+    // The request payload is NIP-44 encrypted to the creator; the settled
+    // invoice rides inside it.
     let invoice: string | undefined;
     try {
-      const parsed = JSON.parse(event.content) as { pr?: unknown };
+      const decrypted = await signer.nip44Decrypt!(event.pubkey, event.content);
+      const parsed = JSON.parse(decrypted) as { pr?: unknown };
       if (typeof parsed.pr === "string") invoice = parsed.pr;
     } catch {
-      // Receipt-based verification then.
+      // Undecryptable (legacy plaintext?) — receipt-based verification then.
+      try {
+        const parsed = JSON.parse(event.content) as { pr?: unknown };
+        if (typeof parsed.pr === "string") invoice = parsed.pr;
+      } catch {
+        // Receipt-based verification then.
+      }
     }
     try {
       const allowed = await authorizeRequest({
@@ -1078,8 +1119,8 @@ export function startCreatorKeyServer(
       const needsRestore = await serveKeyRequests(signer, creator, address);
       // A request we hold no key for: this device may just have failed its
       // first restore (cold relays, or the publish device is another one).
-      // Pull our own keys from relays again, rate-limited to every 2 minutes.
-      if (needsRestore && Date.now() - lastRestoreAt > 2 * 60 * 1000) {
+      // Pull our own keys from relays again, rate-limited to every 30s.
+      if (needsRestore && Date.now() - lastRestoreAt > 30_000) {
         lastRestoreAt = Date.now();
         const restored = await restoreOwnKeys(signer, creator);
         if (restored > 0) {

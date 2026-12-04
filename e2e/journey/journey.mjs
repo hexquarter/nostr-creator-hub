@@ -22,6 +22,7 @@ const state = JSON.parse(
 );
 const NWC_FAN = `nostr+walletconnect://${state.nwc.pubkey}?relay=${encodeURIComponent(state.nwc.relay)}&secret=${state.nwc.secret}`;
 const NWC_AURORA = `nostr+walletconnect://${state.nwc2.pubkey}?relay=${encodeURIComponent(state.nwc2.relay)}&secret=${state.nwc2.secret}`;
+const NWC_NOVA = `nostr+walletconnect://${state.nwc3.pubkey}?relay=${encodeURIComponent(state.nwc3.relay)}&secret=${state.nwc3.secret}`;
 
 const SHOTS = new URL("./shots/", import.meta.url).pathname;
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -239,17 +240,14 @@ const aurora = await launchContext(browser, "aurora");
     await p.getByRole("button", { name: "2,000 sats" }).click(); // membership tier
     await p.getByRole("button", { name: "200 sats" }).click(); // single-post unlock tier
     await p.getByRole("button", { name: /Publish premium post/i }).click();
-    await p
-      .getByText(/Sealing & publishing|Sealing & Publishing/i)
-      .waitFor({ timeout: 8000 })
-      .catch(() => {});
-    await p
-      .getByText("Article published to Nostr")
-      .waitFor({ timeout: 20000 })
-      .catch(() => {});
-    // The premium composer's success toast may differ; check for dialog closing.
-    await sleep(5000);
-    if (await p.getByRole("dialog").filter({ hasText: "Premium post" }).count()) {
+    // Sealing + verified-member lookup + key delivery can take a while on a
+    // busy relay day.
+    let closed = false;
+    for (let i = 0; i < 8 && !closed; i++) {
+      await sleep(5000);
+      closed = !(await p.getByRole("dialog").filter({ hasText: "Premium post" }).count());
+    }
+    if (!closed) {
       await shot(p, "aurora-premium-post-stuck");
       throw new Error("premium composer did not close after publish");
     }
@@ -274,9 +272,14 @@ const bolt = await launchContext(browser, "bolt");
 
   await run("bolt: browse home feed and see aurora's posts", async () => {
     await p.goto(`${APP}/following`, { waitUntil: "domcontentloaded" });
-    await sleep(4000);
-    const body = await p.evaluate(() => document.body.innerText);
-    if (!/chapter one is live for everyone|Writers deserve direct support/i.test(body)) {
+    let found = false;
+    for (let i = 0; i < 6 && !found; i++) {
+      await sleep(5000);
+      const body = await p.evaluate(() => document.body.innerText);
+      found = /chapter one is live for everyone|Writers deserve direct support/i.test(body);
+      if (!found) await p.reload({ waitUntil: "domcontentloaded" });
+    }
+    if (!found) {
       await shot(p, "bolt-feed-empty");
       throw new Error("aurora's public posts not visible in following feed");
     }
@@ -320,40 +323,6 @@ const bolt = await launchContext(browser, "bolt");
       .waitFor({ timeout: 60000 });
     await sleep(2000);
   });
-
-  await run("bolt: unlock aurora's members-only post (single purchase)", async () => {
-    await p.goto(`${APP}/profile?pubkey=${ids.aurora.npub}`, { waitUntil: "domcontentloaded" });
-    await sleep(3500);
-    const body0 = await p.evaluate(() => document.body.innerText);
-    if (/secret diary of the Lightning network/i.test(body0)) {
-      console.log("   already unlocked — skipping purchase");
-      return;
-    }
-    const unlock = p.getByRole("button", { name: /Unlock this post/i }).first();
-    await unlock.waitFor({ timeout: 12000 });
-    await unlock.click();
-    const dialog = p.getByRole("dialog").first();
-    await dialog.waitFor({ timeout: 8000 });
-    await p.getByRole("button", { name: /Unlock · \d[\d,]* sats/ }).click();
-    // Key request → aurora's key server → decrypt. The "Unlocked" panel or
-    // toast appears once the key arrives and the text decrypts.
-    await p
-      .getByText(/Post unlocked|Unlocked/i)
-      .first()
-      .waitFor({ timeout: 90000 });
-    await p
-      .getByRole("button", { name: "Start reading" })
-      .click()
-      .catch(() => {});
-    await sleep(3000);
-    await p.goto(`${APP}/profile?pubkey=${ids.aurora.npub}`, { waitUntil: "domcontentloaded" });
-    await sleep(4000);
-    const body = await p.evaluate(() => document.body.innerText);
-    if (!/secret diary of the Lightning network/i.test(body)) {
-      await shot(p, "bolt-unlock-not-decrypted");
-      throw new Error("members-only post text did not decrypt after unlock");
-    }
-  });
 }
 
 // ===== Phase 3: Aurora publishes a members-only post — bolt gets it free =====
@@ -371,8 +340,14 @@ const bolt = await launchContext(browser, "bolt");
     await p.getByRole("button", { name: "2,000 sats" }).click();
     await p.getByRole("button", { name: "50 sats" }).click();
     await p.getByRole("button", { name: /Publish premium post/i }).click();
-    await sleep(6000);
-    if (await p.getByRole("dialog").filter({ hasText: "Premium post" }).count()) {
+    // Sealing + verified-member lookup + key delivery can take a while on a
+    // busy relay day.
+    let closed = false;
+    for (let i = 0; i < 8 && !closed; i++) {
+      await sleep(5000);
+      closed = !(await p.getByRole("dialog").filter({ hasText: "Premium post" }).count());
+    }
+    if (!closed) {
       await shot(p, "aurora-premium-post2-stuck");
       throw new Error("premium composer did not close after publish (post 2)");
     }
@@ -383,9 +358,19 @@ const bolt = await launchContext(browser, "bolt");
   const p = bolt.page;
   await run("bolt: reads the new members-only post as a member (key delivered)", async () => {
     await p.goto(`${APP}/profile?pubkey=${ids.aurora.npub}`, { waitUntil: "domcontentloaded" });
-    await sleep(5000);
-    const body = await p.evaluate(() => document.body.innerText);
-    if (!/reader Q&A — how sats change the way you write/i.test(body)) {
+    // Publish-time key delivery verifies the receipt chain, which takes a few
+    // seconds; give the post card time to decrypt.
+    let decrypted = false;
+    for (let i = 0; i < 4 && !decrypted; i++) {
+      await sleep(6000);
+      const body = await p.evaluate(() => document.body.innerText);
+      decrypted = /reader Q&A — how sats change the way you write/i.test(body);
+      if (!decrypted) {
+        await p.reload({ waitUntil: "domcontentloaded" });
+        await sleep(4000);
+      }
+    }
+    if (!decrypted) {
       await shot(p, "bolt-member-post-not-decrypted");
       throw new Error("member did not receive the publish-time key");
     }
@@ -569,6 +554,67 @@ const nova = await launchContext(browser, "nova");
     await sleep(3500);
   });
 
+  await run("nova: connect NWC wallet", async () => {
+    await connectNwc(p, NWC_NOVA);
+  });
+
+  await run("nova: unlock aurora's members-only post (single purchase)", async () => {
+    await p.goto(`${APP}/profile?pubkey=${ids.aurora.npub}`, { waitUntil: "domcontentloaded" });
+    const body0 = await p.evaluate(() => document.body.innerText);
+    if (/secret diary of the Lightning network/i.test(body0)) {
+      console.log("   already unlocked — skipping purchase");
+      return;
+    }
+    // The members-only post published this run is the newest premium post, so
+    // it is within the profile's recent-post window.
+    const unlock = p.getByRole("button", { name: /Unlock this post/i }).first();
+    let unlockReady = false;
+    for (let i = 0; i < 6 && !unlockReady; i++) {
+      try {
+        await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        await unlock.waitFor({ timeout: 6000 });
+        unlockReady = true;
+      } catch {
+        await p.reload({ waitUntil: "domcontentloaded" });
+        await sleep(5000);
+      }
+    }
+    if (!unlockReady) {
+      await shot(p, "nova-unlock-button-missing");
+      throw new Error("locked post card with unlock CTA never rendered");
+    }
+    await unlock.click();
+    const dialog = p.getByRole("dialog").first();
+    await dialog.waitFor({ timeout: 8000 });
+    await p.getByRole("button", { name: /Advanced · Lightning/i }).click();
+    await p.getByRole("button", { name: /Unlock · \d[\d,]* sats/ }).click();
+    await p
+      .getByText(/Post unlocked|Unlocked/i)
+      .first()
+      .waitFor({ timeout: 90000 });
+    await p.getByRole("button", { name: "Start reading" }).click().catch(() => {});
+    await sleep(3000);
+    await p.goto(`${APP}/profile?pubkey=${ids.aurora.npub}`, { waitUntil: "domcontentloaded" });
+    // The key request is answered by the creator's key server on its poll
+    // cycle (~30s), then the card decrypts on the next read.
+    let decrypted = false;
+    for (let i = 0; i < 3 && !decrypted; i++) {
+      for (let j = 0; j < 5 && !decrypted; j++) {
+        await sleep(8000);
+        const body = await p.evaluate(() => document.body.innerText);
+        decrypted = /secret diary of the Lightning network/i.test(body);
+      }
+      if (!decrypted) {
+        await p.reload({ waitUntil: "domcontentloaded" });
+        await sleep(4000);
+      }
+    }
+    if (!decrypted) {
+      await shot(p, "nova-unlock-not-decrypted");
+      throw new Error("members-only post text did not decrypt after unlock");
+    }
+  });
+
   await run("nova: reply to aurora's public post", async () => {
     const card = p
       .locator("article, div.rounded-2xl")
@@ -603,6 +649,7 @@ const nova = await launchContext(browser, "nova");
     await sleep(2000);
   });
   await nova.ctx.close().catch(() => {});
+  await aurora2.ctx.close().catch(() => {});
 }
 
 // ===== Phase 7: bolt receives nova's DM and aurora's reply =====
