@@ -452,8 +452,8 @@ const requestHandler = async (req, res) => {
 
     // LUD-21 verify. Two forms:
     //  - /verify/<payment_hash>            (per-invoice URL from the callback)
-    //  - /verify/<anything>?invoice=<bolt11>  (app-side batch verification)
-    const verifyMatch = p.match(/^\/verify\/([^/]+)$/);
+    //  - /verify[/anything]?invoice=<bolt11>  (app-side batch verification)
+    const verifyMatch = p.match(/^\/verify(?:\/([^/]*))?$/);
     if (verifyMatch && req.method === "GET") {
       let paymentHash = /^[0-9a-f]{64}$/i.test(verifyMatch[1]) ? verifyMatch[1] : null;
       const invoiceParam = url.searchParams.get("invoice");

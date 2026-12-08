@@ -78,6 +78,11 @@ import {
   setKeyOwner,
   startCreatorKeyServer,
 } from "@/lib/nostr/exclusive";
+import {
+  premiumRelayAuthSigner,
+  setPremiumRelaySigner,
+  syncPremiumRelayAuthorization,
+} from "@/lib/nostr/premium-relay";
 import { restoreCreatorPassFromRelay, setCreatorPassOwner } from "@/lib/nostr/creator-pass";
 
 export type NostrAuthMethod = "passkey" | "nsec" | "bunker" | "nostr-connect" | "nip07";
@@ -269,6 +274,10 @@ export function NostrProvider({ children }: { children: ReactNode }) {
     // The creator pass publishes its own receipt, so a paying creator can
     // switch devices without losing the subscription.
     void restoreCreatorPassFromRelay(pubkey).catch(() => undefined);
+    // The premium relay authorizes this npub from the same receipts; once
+    // authorized it joins the relay set as the fast lane for premium content.
+    setPremiumRelaySigner(signerRef.current);
+    void syncPremiumRelayAuthorization().catch(() => undefined);
     // Content keys for exclusive posts belong to the account, like purchases.
     setKeyOwner(pubkey);
   }, []);
@@ -529,6 +538,7 @@ export function NostrProvider({ children }: { children: ReactNode }) {
     clearSession();
     setPurchaseOwner(null);
     setCreatorPassOwner(null);
+    setPremiumRelaySigner(null);
     setKeyOwner(null);
     stopKeyServerRef.current?.();
     stopKeyServerRef.current = null;

@@ -1,0 +1,15 @@
+{
+  "name": "crays-premium-relay",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "NIP-42 authenticated relay for Crays premium content: creators and their subscribers publish and read on the fast lane.",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "nostr-tools": "^2.26.1",
+    "ws": "^8.18.0"
+  }
+}

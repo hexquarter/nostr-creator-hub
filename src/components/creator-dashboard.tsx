@@ -25,6 +25,7 @@ import { fetchFeed, type FeedNote } from "@/lib/nostr/social";
 import { fetchZapReceipts, type ZapReceiptSummary } from "@/lib/nostr/zaps";
 import { useBtcPrice, formatUsd, satsToUsd } from "@/lib/nostr/price";
 import { compactNumber, timeAgo } from "@/lib/format";
+import { usePremiumRelayStatus } from "@/lib/nostr/premium-relay";
 import { Crown, Loader2, Wallet, Zap } from "lucide-react";
 
 type DashboardStats = { posts: number; followers: number; following: number };
@@ -440,6 +441,7 @@ export function CreatorDashboard() {
 
       {/* Plan and receiving */}
       <div className="mt-5 grid grid-cols-1 gap-4 border-t border-zinc-100 pt-4 sm:grid-cols-2 sm:gap-x-8">
+        <PremiumRelayRow />
         <DashboardRow
           icon={Crown}
           label="Crays premium"
@@ -522,6 +524,40 @@ function Legend({ color, label }: { color: string; label: string }) {
     <span className="inline-flex items-center gap-1">
       <span className="size-2 rounded-sm" style={{ background: color }} /> {label}
     </span>
+  );
+}
+
+function PremiumRelayRow() {
+  const { status, expiresAt } = usePremiumRelayStatus();
+  if (status === "disabled") return null;
+  const value =
+    status === "authorized"
+      ? `Authorized · ${new Date(expiresAt).toLocaleDateString()}`
+      : status === "connecting"
+        ? "Checking…"
+        : status === "unauthorized"
+          ? "Not authorized"
+          : "Offline";
+  const hint =
+    status === "authorized"
+      ? "Premium content flows through the fast lane"
+      : status === "unauthorized"
+        ? "Buy the badge or a membership to use the fast lane"
+        : "The premium relay is unreachable right now";
+  return (
+    <DashboardRow
+      icon={Zap}
+      label="Premium relay"
+      value={value}
+      hint={hint}
+      action={
+        status === "authorized" ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">
+            <span className="size-1.5 rounded-full bg-emerald-500" /> fast lane
+          </span>
+        ) : undefined
+      }
+    />
   );
 }
 

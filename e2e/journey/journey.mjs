@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-const APP = "http://localhost:8082";
+const APP = process.env.APP ?? "http://localhost:8080";
 const ids = JSON.parse(fs.readFileSync(new URL("./identities.json", import.meta.url), "utf8"));
 const state = JSON.parse(
   fs.readFileSync(new URL("../regtest/state.json", import.meta.url), "utf8"),
@@ -51,6 +51,17 @@ async function shot(page, name) {
 }
 
 // ---------- shared UI helpers ----------
+
+// The premium relay's authorized list (http, same port as the ws).
+async function premiumAuthorized() {
+  try {
+    const res = await fetch(`${process.env.PREMIUM_RELAY_HTTP ?? "http://localhost:7778"}/authorized`);
+    return (await res.json()) ?? [];
+  } catch {
+    return [];
+  }
+}
+
 async function launchContext(browser, name) {
   const ctx = await browser.newContext({
     ignoreHTTPSErrors: true,
@@ -202,6 +213,12 @@ const aurora = await launchContext(browser, "aurora");
       await shot(p, "aurora-pass-payment-hang");
       throw new Error("creator pass payment did not confirm");
     }
+    // NIP-42 fast lane: the pass receipt authorizes this npub on the premium relay.
+    const authorizedList = await premiumAuthorized();
+    const auroraEntry = authorizedList.find(
+      (entry) => entry.role === "creator" && ids.aurora.pubkey.startsWith(entry.pubkey.slice(0, 8)),
+    );
+    if (!auroraEntry) throw new Error("premium relay did not authorize aurora (creator)");
   });
 
   await run("aurora: set membership pricing", async () => {
@@ -322,6 +339,12 @@ const bolt = await launchContext(browser, "bolt");
       .first()
       .waitFor({ timeout: 60000 });
     await sleep(2000);
+    // The subscriber's npub is authorized on the premium relay too.
+    const authorizedList = await premiumAuthorized();
+    const boltEntry = authorizedList.find(
+      (entry) => entry.role === "fan" && ids.bolt.pubkey.startsWith(entry.pubkey.slice(0, 8)),
+    );
+    if (!boltEntry) throw new Error("premium relay did not authorize bolt (fan)");
   });
 }
 
@@ -551,6 +574,8 @@ const aurora2 = await launchContext(browser, "aurora-2");
       "payment amounts": /\+\d[\d,]* sats/.test(body),
       // The pass receipt is restored from the relays on a fresh device.
       "pass restored": /active · \d+ days left/.test(body),
+      // The premium relay row reflects the restored authorization.
+      "relay authorized": /authorized · /.test(body),
     };
     const missing = Object.entries(checks)
       .filter(([, ok]) => !ok)

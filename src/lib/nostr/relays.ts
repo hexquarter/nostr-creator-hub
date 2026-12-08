@@ -1,4 +1,4 @@
-import { SimplePool, type Filter, type NostrEvent } from "nostr-tools";
+import { SimplePool, type EventTemplate, type Filter, type NostrEvent } from "nostr-tools";
 
 /**
  * Relays that Crays reads and writes by default.
@@ -27,6 +27,11 @@ const RELAYS_STORAGE_KEY = "crays.custom-relays.v1";
 
 export const pool = new SimplePool();
 
+// NIP-42: relays may challenge connections; the authenticated premium relay
+// requires it. The runtime supports `automaticallyAuth` but its type doesn't.
+(pool as unknown as { automaticallyAuth?: (url: string) => ((template: EventTemplate) => Promise<NostrEvent>) | null }).automaticallyAuth =
+  (url) => relayAuthHook?.(url) ?? null;
+
 /** Don't hang the whole UI on a relay that never opens its socket. */
 const CONNECT_TIMEOUT = 2200;
 /** Default upper bound for a single query. */
@@ -49,6 +54,34 @@ function canUseStorage() {
   return typeof window !== "undefined" && !!window.localStorage;
 }
 
+// ---------- dynamic relays (runtime-only, e.g. the authenticated premium relay) ----------
+
+let dynamicRelays: string[] = [];
+
+/**
+ * Replace the runtime-only relay list. Dynamic relays are merged into
+ * getRelayList() until cleared — used for the authenticated premium relay.
+ */
+export function setDynamicRelays(urls: string[]) {
+  const next = urls.map(normalizeRelayUrl).filter((url): url is string => Boolean(url));
+  if (next.join(",") === dynamicRelays.join(",")) return;
+  dynamicRelays = next;
+  invalidateQueries();
+}
+
+// ---------- NIP-42 auth hook (set by the premium relay client) ----------
+
+type AuthSignerFn = (eventTemplate: EventTemplate) => Promise<NostrEvent>;
+let relayAuthHook: ((url: string) => AuthSignerFn | null) | null = null;
+
+/**
+ * Register the NIP-42 challenge signer resolver. Called for each relay that
+ * sends an AUTH challenge; returning null means "this relay can't be authed".
+ */
+export function setRelayAuthHook(hook: ((url: string) => AuthSignerFn | null) | null) {
+  relayAuthHook = hook;
+}
+
 function loadCustomRelays() {
   if (loaded || !canUseStorage()) return;
   loaded = true;
@@ -67,7 +100,7 @@ function loadCustomRelays() {
 
 export function getRelayList(): string[] {
   loadCustomRelays();
-  return Array.from(new Set([...DEFAULT_RELAYS, ...customRelays]));
+  return Array.from(new Set([...DEFAULT_RELAYS, ...dynamicRelays, ...customRelays]));
 }
 
 export function getCustomRelays(): string[] {
