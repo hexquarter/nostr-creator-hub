@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -30,6 +30,20 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile --non-interactive
+
+      # Pushes (including Lovable's) sometimes arrive unformatted, which used
+      # to fail the strict lint step. Self-heal: format, commit with [skip ci]
+      # so this doesn't loop, then lint the clean tree.
+      - name: Format (self-heal)
+        run: |
+          npx prettier --write . --log-level warn
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git config user.name "crays-ci"
+            git config user.email "ci@crays.local"
+            git add -A
+            git commit -m "chore: prettier formatting [skip ci]"
+            git push || echo "push raced with another commit — continuing with the formatted tree"
+          fi
 
       - name: Typecheck
         run: yarn tsc --noEmit
@@ -58,6 +72,9 @@ jobs:
           VITE_BREEZ_MOONPAY_DELIVERY: ${{ vars.BREEZ_MOONPAY_DELIVERY }}
           VITE_CRAYS_DEV_PAYMENTS: ${{ vars.CRAYS_DEV_PAYMENTS }}
           VITE_CRAYS_KEYBOX_URL: ${{ vars.CRAYS_KEYBOX_URL }}
+          VITE_PREMIUM_RELAY: ${{ vars.PREMIUM_RELAY }}
+          VITE_RELAYS: ${{ vars.RELAYS }}
+          VITE_BREEZ_NETWORK: ${{ vars.BREEZ_NETWORK }}
         run: yarn build
 
       - name: Configure Pages

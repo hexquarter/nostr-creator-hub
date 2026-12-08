@@ -29,6 +29,9 @@ yarn build          # production build
 | `VITE_CRAYS_LIGHTNING_ADDRESS` | Lightning address (or LNURL) that receives Crays premium. Required — the `crays@npub.cash` fallback cannot issue invoices.   |
 | `VITE_CRAYS_DEV_PAYMENTS`      | Optional. Set to `true` in a staging build to show the developer payment tools (disable Lightning, prefer NWC, simulate premium). |
 | `VITE_CRAYS_KEYBOX_URL`        | Optional. Keybox worker URL so purchases unlock while the creator is offline (see below).                                    |
+| `VITE_PREMIUM_RELAY`           | Optional. The NIP-42 premium relay (`wss://…`, see `premium-relay/`) — the fast lane for premium content.                      |
+| `VITE_RELAYS`                  | Optional. Comma-separated relay URLs that replace the default set.                                                            |
+| `VITE_BREEZ_NETWORK`           | Optional. Spark network for the built-in wallet: `mainnet` (default), `regtest` or `signet`.                                   |
 
 ## Payments
 
@@ -100,7 +103,8 @@ fan memberships and single-post purchases in advanced mode, so scanning with
 any wallet works.
 
 For GitHub Pages, add `BREEZ_API_KEY` (and optionally
-`BREEZ_MOONPAY_DELIVERY`) plus `CRAYS_LIGHTNING_ADDRESS` as repository variables
+`BREEZ_MOONPAY_DELIVERY`, `CRAYS_LIGHTNING_ADDRESS`, `PREMIUM_RELAY`,
+`RELAYS`, `BREEZ_NETWORK`) as repository variables
 under **Settings → Secrets and variables → Actions → Variables**;
 `.github/workflows/deploy.yml` maps them to the `VITE_*` build variables.
 Leaving the Lightning address unset keeps the placeholder checkout notice. To
