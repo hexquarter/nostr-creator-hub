@@ -55,7 +55,9 @@ async function shot(page, name) {
 // The premium relay's authorized list (http, same port as the ws).
 async function premiumAuthorized() {
   try {
-    const res = await fetch(`${process.env.PREMIUM_RELAY_HTTP ?? "http://localhost:7778"}/authorized`);
+    const res = await fetch(
+      `${process.env.PREMIUM_RELAY_HTTP ?? "http://localhost:7778"}/authorized`,
+    );
     return (await res.json()) ?? [];
   } catch {
     return [];

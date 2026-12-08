@@ -15,7 +15,12 @@ import type { AppSigner } from "./signer";
 
 const RELAY_URL = (import.meta.env.VITE_PREMIUM_RELAY as string | undefined)?.trim() ?? "";
 
-export type PremiumRelayStatus = "disabled" | "connecting" | "authorized" | "unauthorized" | "offline";
+export type PremiumRelayStatus =
+  | "disabled"
+  | "connecting"
+  | "authorized"
+  | "unauthorized"
+  | "offline";
 
 type State = {
   signer: AppSigner | null;
@@ -148,7 +153,10 @@ export async function syncPremiumRelayAuthorization(): Promise<void> {
           })),
         }),
       });
-      const body = (await response.json()) as { authorized?: boolean; result?: { expiresAt?: number } };
+      const body = (await response.json()) as {
+        authorized?: boolean;
+        result?: { expiresAt?: number };
+      };
       if (body.authorized) {
         setStatus({ status: "authorized", expiresAt: body.result?.expiresAt ?? 0 });
         return;

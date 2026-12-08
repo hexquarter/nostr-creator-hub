@@ -29,8 +29,11 @@ export const pool = new SimplePool();
 
 // NIP-42: relays may challenge connections; the authenticated premium relay
 // requires it. The runtime supports `automaticallyAuth` but its type doesn't.
-(pool as unknown as { automaticallyAuth?: (url: string) => ((template: EventTemplate) => Promise<NostrEvent>) | null }).automaticallyAuth =
-  (url) => relayAuthHook?.(url) ?? null;
+(
+  pool as unknown as {
+    automaticallyAuth?: (url: string) => ((template: EventTemplate) => Promise<NostrEvent>) | null;
+  }
+).automaticallyAuth = (url) => relayAuthHook?.(url) ?? null;
 
 /** Don't hang the whole UI on a relay that never opens its socket. */
 const CONNECT_TIMEOUT = 2200;
