@@ -85,6 +85,14 @@ export function setRelayAuthHook(hook: ((url: string) => AuthSignerFn | null) | 
   relayAuthHook = hook;
 }
 
+// Fired when a relay reports blocked/auth-required on publish — the premium
+// relay client uses it to re-sync receipts (throttled from its side).
+let relayBlockedHook: ((url: string, reason: string) => void) | null = null;
+
+export function setRelayBlockedHook(hook: ((url: string, reason: string) => void) | null) {
+  relayBlockedHook = hook;
+}
+
 function loadCustomRelays() {
   if (loaded || !canUseStorage()) return;
   loaded = true;
@@ -364,6 +372,13 @@ export async function publishEvent(
   results.forEach((result, i) => {
     if (result.status === "fulfilled") ok.push(relays[i]);
     else failed.push(relays[i]);
+  });
+  // A relay saying "blocked:/auth-required:" means our authorization on it is
+  // stale (renewal, expiry, restart) — let the premium relay client re-sync.
+  results.forEach((result, i) => {
+    if (result.status !== "rejected") return;
+    const reason = String(result.reason?.message ?? result.reason ?? "");
+    if (/blocked:|auth-required:/i.test(reason)) relayBlockedHook?.(relays[i], reason);
   });
   if (ok.length === 0) {
     throw new Error("Couldn't reach any relay. Check your connection and try again.");

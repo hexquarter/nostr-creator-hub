@@ -93,11 +93,22 @@ function httpBase() {
  * and start watching authorization state to join/leave the relay set.
  */
 let initialized = false;
+let lastSyncAt = 0;
 async function ensureInitialized() {
   if (initialized || !RELAY_URL) return;
   initialized = true;
-  const { setDynamicRelays, setRelayAuthHook, pool, warmRelays } = await import("./relays");
+  const { setDynamicRelays, setRelayAuthHook, setRelayBlockedHook, pool, warmRelays } =
+    await import("./relays");
   setRelayAuthHook((url) => premiumRelayAuthSigner(url));
+  // The relay reported a stale/missing authorization on publish — re-sync the
+  // receipts so a renewal (or the post-restart relay) picks it up.
+  setRelayBlockedHook((url, reason) => {
+    if (!sameHost(url, RELAY_URL)) return;
+    if (Date.now() - lastSyncAt < 60_000) return;
+    console.info(`[premium-relay] re-syncing after relay rejection: ${reason.slice(0, 60)}`);
+    lastSyncAt = Date.now();
+    void syncPremiumRelayAuthorization().catch(() => undefined);
+  });
   // React to authorization changes: join the relay set when authorized.
   subscribe(() => {
     if (state.status === "authorized") {
@@ -124,6 +135,11 @@ export function setPremiumRelaySigner(signer: AppSigner | null) {
   listeners.forEach((listener) => listener());
 }
 
+/** Small delay helper (receipt propagation, retries). */
+export function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 /**
  * Verify this account's receipts against the relay's /authorize endpoint and
  * add the npub to the authorized list. Safe to call repeatedly.
@@ -132,10 +148,12 @@ export async function syncPremiumRelayAuthorization(): Promise<void> {
   if (!RELAY_URL || !state.signer) return;
   if (!navigator.onLine) return;
   await ensureInitialized();
+  lastSyncAt = Date.now();
   // Relay reads can be flaky; a paying user shouldn't stay on the slow lane
-  // because one attempt failed.
+  // because one attempt failed — or because the fresh receipt hasn't
+  // propagated yet. Retry a few times on any not-yet-authorized outcome.
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await new Promise((r) => setTimeout(r, 5000));
+    if (attempt > 0) await sleep(5000);
     state.status = "connecting";
     listeners.forEach((listener) => listener());
     try {

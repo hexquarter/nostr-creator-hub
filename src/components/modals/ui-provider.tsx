@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
+import { sleep, syncPremiumRelayAuthorization } from "@/lib/nostr/premium-relay";
 import { QRCodeSVG } from "qrcode.react";
 import type { EventTemplate, NostrEvent } from "nostr-tools";
 import { useNostr } from "@/components/nostr-provider";
@@ -1362,6 +1363,9 @@ function BadgeModal({
       signAndPublish: nostr.signAndPublish,
     }).catch(() => undefined);
     toast.success(`Membership active — ${daysLeft(badge)} days of members-only posts`);
+    // The premium relay authorizes this npub from the receipt — give the
+    // publish a moment to propagate, then sync.
+    void sleep(2500).then(() => syncPremiumRelayAuthorization().catch(() => undefined));
     onClose();
   };
 
@@ -2128,6 +2132,10 @@ function UpgradeModal({ open, onClose }: { open: boolean; onClose: () => void })
             invoice,
             signAndPublish,
           });
+          // Sync the premium relay so this npub is authorized right away.
+          void sleep(2500)
+            .then(() => syncPremiumRelayAuthorization())
+            .catch(() => undefined);
           toast.success("Payment received — Crays premium is active");
           onClose();
           return;
@@ -2174,6 +2182,10 @@ function UpgradeModal({ open, onClose }: { open: boolean; onClose: () => void })
         invoice: details.invoice,
         signAndPublish,
       });
+      // Sync the premium relay so this npub is authorized right away.
+      void sleep(2500)
+        .then(() => syncPremiumRelayAuthorization())
+        .catch(() => undefined);
       toast.success("Payment sent — Crays premium is active");
       onClose();
     } catch (err) {

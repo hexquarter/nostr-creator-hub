@@ -326,7 +326,14 @@ async function handleAuthorize(req, res, body) {
         if (grant) {
           const previous = authorized.get(payload.pubkey);
           const expiresAt = Math.max(grant.expiresAt, previous?.expiresAt ?? 0);
-          authorized.set(payload.pubkey, { ...grant, expiresAt });
+          authorized.set(payload.pubkey, {
+            ...grant,
+            expiresAt,
+            // Remember the receipt so the cap can follow the creator's pass.
+            creator,
+            creatorAddress: item.creatorAddress,
+            fanExpires: Number(firstTag(receipt, "expires")) * 1000,
+          });
           results.push({ role: "fan", expiresAt, ok: true });
           break;
         }
@@ -557,12 +564,26 @@ wss.on("connection", (ws) => {
   ws.on("error", () => undefined);
 });
 
-// Expire authorizations + subscriptions on a cadence.
+// Expire authorizations + subscriptions on a cadence, and keep fan access in
+// step with their creator's pass: when a creator renews, every fan capped by
+// that pass extends automatically (their own receipt is still the ceiling).
 setInterval(() => {
   const now = Date.now();
   for (const [pubkey, entry] of authorized) {
-    if (entry.expiresAt <= now) authorized.delete(pubkey);
+    if (entry.expiresAt <= now) {
+      authorized.delete(pubkey);
+      continue;
+    }
+    if (entry.role !== "fan" || !entry.creator || !entry.fanExpires) continue;
+    const creatorEntry = authorized.get(entry.creator);
+    if (!creatorEntry || creatorEntry.role !== "creator") continue;
+    const cap = Math.min(entry.fanExpires, creatorEntry.expiresAt);
+    if (cap > entry.expiresAt) {
+      entry.expiresAt = cap;
+      console.log(`[fan] ${pubkey.slice(0, 8)}… extended to ${new Date(cap).toISOString()}`);
+    }
   }
+  persist();
 }, 60_000);
 
 server.listen(PORT, () => {
