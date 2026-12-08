@@ -30,6 +30,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-.envpremium-relay/authorized.json
+.env
+premium-relay/authorized.json
 premium-relay/events.json
 e2e/regtest/*.log
